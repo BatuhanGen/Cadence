@@ -1,0 +1,34 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+android/.gradle/
+android/local.properties
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/Flutter.podspec
+*.ipa
+*.apk
+*.aab
+
+# VS Code
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+shorebird_log.txt
+
+# IDE and generated files
+.idea/
+.flutter-plugins-dependencies
+.flutter-plugins
+
+# Generated project reports
+Cadence_Rapor.pdf
+PROJECT_CONTEXT.md
