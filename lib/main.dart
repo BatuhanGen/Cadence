@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -12,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:home_widget/home_widget.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:android_intent_plus/flag.dart';
@@ -1010,10 +1012,52 @@ class _NoGlowScrollBehavior extends MaterialScrollBehavior {
   }
 }
 
+@pragma('vm:entry-point')
+Future<void> _homeWidgetBackgroundCallback(Uri? uri) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  ui.DartPluginRegistrant.ensureInitialized();
+  if (uri == null || uri.scheme != 'cadence' || uri.host != 'water') return;
+
+  final preferences = await SharedPreferences.getInstance();
+  final encoded = preferences.getString(storageKey);
+  if (encoded == null) return;
+
+  try {
+    final decoded = jsonDecode(encoded);
+    if (decoded is! Map<String, dynamic>) return;
+    final today = dayKey(DateTime.now());
+    final waterByDay = Map<String, dynamic>.from(
+      decoded['waterByDay'] as Map? ?? const <String, dynamic>{},
+    );
+    final current = (waterByDay[today] as num?)?.toInt() ?? 0;
+    final next = uri.path == '/remove'
+        ? (current - 1).clamp(0, 32).toInt()
+        : (current + 1).clamp(0, 32).toInt();
+    waterByDay[today] = next;
+    decoded['waterByDay'] = waterByDay;
+    await preferences.setString(storageKey, jsonEncode(decoded));
+
+    await HomeWidget.saveWidgetData<String>('water_date', today);
+    await HomeWidget.saveWidgetData<int>('water_count', next);
+    await HomeWidget.updateWidget(
+      name: 'WaterAppWidgetProvider',
+      androidName: 'WaterAppWidgetProvider',
+      qualifiedAndroidName: 'com.example.cadence.WaterAppWidgetProvider',
+    );
+  } catch (error) {
+    debugPrint('Failed to apply water widget action: $error');
+  }
+}
+
 void main() async {
   final startupSw = Stopwatch()..start();
   debugPrint('[startup] main() begin at ${DateTime.now().toIso8601String()}');
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb && Platform.isAndroid) {
+    await HomeWidget.registerInteractivityCallback(
+      _homeWidgetBackgroundCallback,
+    );
+  }
   // Tune image cache for lightning-fast memory & scrolling performance
   PaintingBinding.instance.imageCache.maximumSize = 100;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 50 * 1024 * 1024;
@@ -1924,10 +1968,94 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (!loading) unawaited(_reloadStateAfterWidgetUse());
       unawaited(_syncPendingScores());
-      unawaited(_awardDailyScoreIfEligible());
       unawaited(_syncReminderSchedules(persistChanges: false));
     }
+  }
+
+  Future<void> _reloadStateAfterWidgetUse() async {
+    await _saveQueue;
+    await loadAppData();
+    await _awardHydrationGoalPoints();
+    await _awardDailyScoreIfEligible();
+  }
+
+  Future<void> _syncHomeWidgets() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    final today = dayKey(DateTime.now());
+    final journal = todayJournalEntry;
+    try {
+      await HomeWidget.saveWidgetData<String>('water_card_image', null);
+      await HomeWidget.saveWidgetData<String>('journal_card_image', null);
+      await HomeWidget.saveWidgetData<String>('water_date', today);
+      await HomeWidget.saveWidgetData<int>(
+        'water_count',
+        data.waterByDay[today] ?? 0,
+      );
+      await HomeWidget.saveWidgetData<int>('water_goal', data.hydrationGoalLiters);
+      await HomeWidget.saveWidgetData<String>(
+        'widget_language',
+        data.language.code,
+      );
+      await HomeWidget.saveWidgetData<String>(
+        'journal_content',
+        journal?.content ?? '',
+      );
+      await HomeWidget.updateWidget(
+        name: 'WaterAppWidgetProvider',
+        androidName: 'WaterAppWidgetProvider',
+        qualifiedAndroidName: 'com.example.cadence.WaterAppWidgetProvider',
+      );
+      await HomeWidget.updateWidget(
+        name: 'JournalAppWidgetProvider',
+        androidName: 'JournalAppWidgetProvider',
+        qualifiedAndroidName: 'com.example.cadence.JournalAppWidgetProvider',
+      );
+    } catch (error) {
+      debugPrint('Failed to sync home screen widgets: $error');
+    }
+  }
+
+  Future<void> _requestHomeWidget(String providerName) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    final language = data.language;
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      await _syncHomeWidgets();
+      final supported = await HomeWidget.isRequestPinWidgetSupported();
+      if (supported != true) {
+        _showWidgetMessage(
+          localizedText(
+            language,
+            en: 'Pinning widgets is not supported by this launcher.',
+            tr: 'Bu başlatıcı widget sabitlemeyi desteklemiyor.',
+          ),
+        );
+        return;
+      }
+      await HomeWidget.requestPinWidget(
+        name: providerName,
+        androidName: providerName,
+        qualifiedAndroidName: 'com.example.cadence.$providerName',
+      );
+    } catch (error) {
+      debugPrint('Failed to request widget pin: $error');
+      _showWidgetMessage(
+        localizedText(
+          language,
+          en: 'Could not add the widget. Add it from the home screen widget list.',
+          tr: 'Widget eklenemedi. Ana ekran widget listesinden ekleyin.',
+        ),
+      );
+    }
+  }
+
+  void _showWidgetMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   Widget _buildPremiumBackground(BuildContext context) {
@@ -1947,6 +2075,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
 
   Future<void> loadAppData() async {
     final prefs = await getPrefs();
+    await prefs.reload();
     await migrateLegacyPreferences(prefs);
     final raw = prefs.getString(storageKey);
     if (raw != null) {
@@ -2015,6 +2144,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     setState(() {
       loading = false;
     });
+    await _syncHomeWidgets();
   }
 
   Future<void> saveAppData() async {
@@ -2043,6 +2173,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
         await prefs.setString(storageKey, encoded);
         await saveAlarmsToHive(snapshot.alarms);
         await saveTasksToHive(snapshot.tasks);
+        await _syncHomeWidgets();
       } catch (error) {
         debugPrint('Failed to save app data: $error');
       }
@@ -3511,6 +3642,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
             onSetWaterLevel: setWaterLevel,
             onHydrationGoalChanged: setHydrationGoal,
             onSaveJournal: saveJournalEntry,
+            onRequestWidget: _requestHomeWidget,
           );
         case 1:
           return HabitsTab(
@@ -4588,6 +4720,7 @@ class TodayTab extends StatelessWidget {
     required this.onSetWaterLevel,
     required this.onHydrationGoalChanged,
     required this.onSaveJournal,
+    required this.onRequestWidget,
   });
 
   final AppLanguage language;
@@ -4603,6 +4736,7 @@ class TodayTab extends StatelessWidget {
   final Future<void> Function(int glasses) onSetWaterLevel;
   final Future<void> Function(int liters) onHydrationGoalChanged;
   final Future<void> Function(String content, String mood) onSaveJournal;
+  final Future<void> Function(String providerName) onRequestWidget;
 
   @override
   Widget build(BuildContext context) {
@@ -4660,8 +4794,8 @@ class TodayTab extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         ModernCard(
-          gradient: cardGradient,
-          child: Column(
+            gradient: cardGradient,
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
@@ -4715,6 +4849,18 @@ class TodayTab extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (!kIsWeb && Platform.isAndroid)
+                    IconButton(
+                      tooltip: localizedText(
+                        language,
+                        en: 'Add water widget to home screen',
+                        tr: 'Su widget’ını ana ekrana ekle',
+                      ),
+                      onPressed: () => unawaited(
+                        onRequestWidget('WaterAppWidgetProvider'),
+                      ),
+                      icon: const Icon(Icons.add_to_home_screen_rounded),
+                    ),
                 ],
               ),
               const SizedBox(height: 18),
@@ -5007,13 +5153,14 @@ class TodayTab extends StatelessWidget {
                 },
               ),
             ],
-          ),
+            ),
         ),
         const SizedBox(height: 16),
         JournalEntryEditorCard(
           language: language,
           initialEntry: todayJournal,
           onSave: onSaveJournal,
+          onRequestWidget: () => onRequestWidget('JournalAppWidgetProvider'),
         ),
         const SizedBox(height: 16),
         ModernCard(
@@ -5172,11 +5319,13 @@ class JournalEntryEditorCard extends StatefulWidget {
     required this.language,
     required this.initialEntry,
     required this.onSave,
+    required this.onRequestWidget,
   });
 
   final AppLanguage language;
   final JournalEntry? initialEntry;
   final Future<void> Function(String content, String mood) onSave;
+  final Future<void> Function() onRequestWidget;
 
   @override
   State<JournalEntryEditorCard> createState() => _JournalEntryEditorCardState();
@@ -5237,26 +5386,42 @@ class _JournalEntryEditorCardState extends State<JournalEntryEditorCard> {
   @override
   Widget build(BuildContext context) {
     return ModernCard(
-      gradient: LinearGradient(
-        colors: [
-          const Color(0xFF10B981).withOpacity(0.12),
-          const Color(0xFF14B8A6).withOpacity(0.08),
-        ],
-      ),
-      child: Column(
+        gradient: LinearGradient(
+          colors: [
+            const Color(0xFF10B981).withOpacity(0.12),
+            const Color(0xFF14B8A6).withOpacity(0.08),
+          ],
+        ),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SectionHeading(
-            title: localizedText(
-              widget.language,
-              en: 'Daily journal',
-              tr: 'GÃ¼nlÃ¼k',
-            ),
-            subtitle: localizedText(
-              widget.language,
-              en: 'Write your thoughts for today',
-              tr: 'BugÃ¼n iÃ§in dÃ¼ÅŸÃ¼ncelerinizi yazÄ±n',
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: SectionHeading(
+                  title: localizedText(
+                    widget.language,
+                    en: 'Daily journal',
+                    tr: 'GÃ¼nlÃ¼k',
+                  ),
+                  subtitle: localizedText(
+                    widget.language,
+                    en: 'Write your thoughts for today',
+                    tr: 'BugÃ¼n iÃ§in dÃ¼ÅŸÃ¼ncelerinizi yazÄ±n',
+                  ),
+                ),
+              ),
+              if (!kIsWeb && Platform.isAndroid)
+                IconButton(
+                  tooltip: localizedText(
+                    widget.language,
+                    en: 'Add journal widget to home screen',
+                    tr: 'Günlük widget’ını ana ekrana ekle',
+                  ),
+                  onPressed: () => unawaited(widget.onRequestWidget()),
+                  icon: const Icon(Icons.add_to_home_screen_rounded),
+                ),
+            ],
           ),
           TextField(
             controller: _controller,
@@ -5377,7 +5542,7 @@ class _JournalEntryEditorCardState extends State<JournalEntryEditorCard> {
             ),
           ),
         ],
-      ),
+        ),
     );
   }
 }

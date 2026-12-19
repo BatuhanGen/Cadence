@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="water_widget_description">Water tracking card with progress and quick controls.</string>
+    <string name="journal_widget_description">Daily journal card with a quick write and save action.</string>
+</resources>

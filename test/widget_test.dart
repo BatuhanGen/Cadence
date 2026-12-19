@@ -79,6 +79,7 @@ void main() {
             onSetWaterLevel: (_) async {},
             onHydrationGoalChanged: (_) async {},
             onSaveJournal: (_, _) async {},
+            onRequestWidget: (_) async {},
           ),
         ),
       ),
