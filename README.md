@@ -26,3 +26,4 @@
 </div>
 
 ---
+© 2026 Batuhan Gen. All Rights Reserved. See LICENSE for details.
