@@ -22,7 +22,6 @@ Thumbs.db
 
 # Logs
 *.log
-shorebird_log.txt
 
 # IDE and generated files
 .idea/

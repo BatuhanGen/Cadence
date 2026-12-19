@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.1.0+12
+version: 1.20.0+13
 
 environment:
   sdk: ^3.11.4
@@ -44,14 +44,12 @@ dependencies:
   path: ^1.8.4
   connectivity_plus: ^4.0.2
   intl: ^0.18.1
-  shorebird_code_push: ^2.0.5
   file_picker: 10.3.3
   cached_network_image: ^3.2.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_launcher_icons: ^0.11.0
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
@@ -76,7 +74,6 @@ flutter:
   assets:
     - assets/models/
     - assets/app_logo.png
-    - shorebird.yaml
     - assets/translations/
 
   # To add assets to your application, add an assets section, like this:
@@ -112,10 +109,3 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
-
-# Launcher icon configuration — uses images provided in the top-level `icon/` folder.
-flutter_icons:
-  android: true
-  ios: true
-  image_path: "../icon/android/play_store_512.png"
-  # adaptive icon foreground/background omitted — generator will create adaptive assets from `image_path`
